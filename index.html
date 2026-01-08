@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <script type="importmap">
+      {
+        "imports": {
+          "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+          "react-dom": "https://aistudiocdn.com/react-dom@^19.2.0/",
+          "react/": "https://aistudiocdn.com/react@^19.2.0/",
+          "react": "https://aistudiocdn.com/react@^19.2.0",
+          "@google/genai": "https://aistudiocdn.com/@google/genai@^1.30.0",
+          "@supabase/supabase-js": "https://aistudiocdn.com/@supabase/supabase-js@^2.84.0"
+        }
+      }
+    </script>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- Title managed by React Helmet -->
+
+    <script src="https://js.stripe.com/v3/"></script>
+    <link
+      href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap"
+      rel="stylesheet"
+    />
+
+    <!-- Brand Colors Configuration -->
+    <style>
+      :root {
+        --brand-gradient-start: #4a0d66;
+        --brand-gradient-end: #f97316;
+        --brand-accent-start: #ec4899;
+        --brand-accent-end: #f97316;
+      }
+      .bg-brand-gradient {
+        background: linear-gradient(
+          135deg,
+          var(--brand-gradient-start),
+          var(--brand-gradient-end)
+        );
+      }
+      .text-brand-gradient {
+        background: linear-gradient(
+          135deg,
+          var(--brand-gradient-start),
+          var(--brand-gradient-end)
+        );
+        background-clip: text;
+        -webkit-background-clip: text;
+        -webkit-text-fill-color: transparent;
+      }
+      .bg-accent-gradient {
+        background: linear-gradient(
+          135deg,
+          var(--brand-accent-start),
+          var(--brand-accent-end)
+        );
+      }
+      html {
+        font-size: 14px;
+      }
+    </style>
+
+    <!-- Favicons -->
+    <link rel="icon" type="image/png" href="/Autopilot-SEO-Favicon.png" />
+
+    <!-- Organization Schema -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "Organization",
+        "name": "Autopilot SEO",
+        "url": "https://www.autopilotseo.com",
+        "logo": "/Autopilot-SEO-Logo.png",
+        "sameAs": [
+          "https://twitter.com/autopilotseo",
+          "https://linkedin.com/company/autopilotseo"
+        ]
+      }
+    </script>
+
+    <!-- Website Schema -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebSite",
+        "url": "https://autopilotseo.io",
+        "name": "Autopilot SEO",
+        "potentialAction": {
+          "@type": "SearchAction",
+          "target": "https://autopilotseo.io/search?q={query}",
+          "query-input": "required name=query"
+        }
+      }
+    </script>
+
+    <!-- Base Breadcrumbs -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "BreadcrumbList",
+        "itemListElement": [
+          {
+            "@type": "ListItem",
+            "position": 1,
+            "name": "Home",
+            "item": "https://www.autopilotseo.com/"
+          }
+        ]
+      }
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>

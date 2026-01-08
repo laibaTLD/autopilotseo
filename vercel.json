@@ -1,0 +1,35 @@
+{
+  "version": 2,
+  "builds": [
+    {
+      "src": "package.json",
+      "use": "@vercel/static-build",
+      "config": { "distDir": "dist" }
+    },
+    { "src": "api/**/*.js", "use": "@vercel/node" }
+  ],
+  "routes": [
+    { "src": "/home", "status": 301, "headers": { "Location": "/" } },
+    { "src": "/sitemap\\.xml", "dest": "/api/index.js?__path=sitemap.xml" },
+    { "src": "/robots\\.txt", "dest": "/api/index.js?__path=robots.txt" },
+    {
+      "src": "/sitemap-site\\.xml",
+      "dest": "/api/index.js?__path=sitemap-site.xml"
+    },
+    {
+      "src": "/sitemap-pages\\.xml",
+      "dest": "/api/index.js?__path=sitemap-pages.xml"
+    },
+    {
+      "src": "/sitemap-blogs\\.xml",
+      "dest": "/api/index.js?__path=sitemap-blogs.xml"
+    },
+    {
+      "src": "/sitemap-dynamic\\.xml",
+      "dest": "/api/index.js?__path=sitemap-dynamic.xml"
+    },
+    { "src": "/api/(.*)", "dest": "/api/index.js" },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/index.html" }
+  ]
+}

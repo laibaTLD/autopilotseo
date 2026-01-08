@@ -1,0 +1,7 @@
+{
+  "name": "Autopilot SEO",
+  "description": "AI-powered business website generator using market analysis and SEO strategies.",
+  "requestFramePermissions": [
+    "geolocation"
+  ]
+}

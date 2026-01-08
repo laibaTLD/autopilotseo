@@ -1,0 +1,768 @@
+# Payments Backend API
+
+This backend exposes a RESTful API for processing payments through Authorize.net, managing stored cards and subscriptions, and surfacing transaction and database information for the admin UI.
+
+---
+
+## Overview
+
+Main capabilities:
+
+- **Payments** – One-off card charges and charging existing customers using stored cards.
+- **Cards** – Store and manage customer card information.
+- **Subscriptions** – Create and manage recurring billing.
+- **Transactions** – Inspect unsettled/settled transactions and details from Authorize.net.
+- **DB Listings** – Paginated listing of internal entities (customers, cards, attempts, summaries) for the frontend.
+
+---
+
+## Base URL & Routing
+
+By default the backend runs on:
+
+- **Base URL:** `http://31.97.189.252:8082/`
+
+Mounted route groups:
+
+- `/` – Root health/info.
+- `/api/payment` – Payment & transactions routes.
+- `/api/payment/cards` – Card management.
+- `/api/payment/subscriptions` – Subscription management.
+
+All endpoints below are relative to the server base URL.
+
+---
+
+## Authentication & Security
+
+- **Authentication:** No external authentication is enforced by this service. You should protect it via your own gateway, reverse proxy, or network controls.
+- **Transport:** In production, expose the service only via HTTPS.
+- **Card data:** Card numbers and CVVs are handled and stored in the database in this implementation. For production use, ensure proper encryption, access control, and PCI-DSS compliance as required.
+
+---
+
+## Request & Response Conventions
+
+### Content Type
+
+- All request bodies are JSON and should use `Content-Type: application/json`.
+
+### Standard Response Envelope
+
+Most endpoints respond with:
+
+```json
+{
+  "success": true,
+  "data": {},
+  "error": "string",
+  "message": "string"
+}
+```
+
+- On **success**, `success` is `true` and a `data` payload is returned (or a `message`).
+- On **validation/business errors**, `success` is `false` and `error` (or `errors`) describes the problem.
+- On **gateway issues** (Authorize.net errors or timeouts), the status code is typically `502` or `504` with `success: false`.
+
+### Typical Status Codes
+
+- `200 OK` – Successful read or operation.
+- `201 Created` – Resource created successfully.
+- `400 Bad Request` – Validation failure or malformed request.
+- `404 Not Found` – Resource not found (e.g., card or subscription).
+- `500 Internal Server Error` – Unexpected server-side failure.
+- `502 Bad Gateway` – Remote payment gateway error.
+- `504 Gateway Timeout` – Remote gateway timeout.
+
+---
+
+## Health Endpoints
+
+### Root
+
+**GET** `/`
+
+```json
+{
+  "success": true,
+  "message": "Authorize.net Payment API"
+}
+```
+
+### Payment Service Health
+
+**GET** `/api/payment/health`
+
+### Subscription Service Health
+
+**GET** `/api/payment/subscriptions/health`
+
+### Card Service Health
+
+**GET** `/api/payment/cards/health`
+
+All service health endpoints respond with:
+
+```json
+{
+  "success": true,
+  "message": "<Service> service is running",
+  "db": "up" | "down"
+}
+```
+
+`db` indicates whether the backing database is reachable.
+
+---
+
+## Payments
+
+### Charge a New Card
+
+**POST** `/api/payment/charge`
+
+Request body:
+
+```json
+{
+  "amount": 49.99,
+  "creditCard": {
+    "cardNumber": "4111111111111111",
+    "expirationDate": "2027-12",
+    "cardCode": "123"
+  },
+  "billingAddress": {
+    "firstName": "John",
+    "lastName": "Doe",
+    "address": "123 Main St",
+    "city": "New York",
+    "state": "NY",
+    "zip": "10001",
+    "country": "US"
+  },
+  "invoiceNumber": "INV-1001",
+  "description": "Test purchase"
+}
+```
+
+Validation highlights (via `zod`):
+
+- `amount` must be a positive number.
+- `creditCard.cardNumber` must be 13–16 characters.
+- `creditCard.expirationDate` must be `MMYY` or `YYYY-MM`.
+- `creditCard.cardCode` length must be 3–4.
+- All billing address fields are required strings.
+
+On validation error (HTTP 400):
+
+```json
+{
+  "success": false,
+  "errors": ["Valid card number required", "firstName is required"]
+}
+```
+
+Successful response:
+
+```json
+{
+  "success": true,
+  "data": {
+    "success": true,
+    "transactionId": "1234567890",
+    "authCode": "ABCD12",
+    "invoiceNumber": "INV-1001",
+    "message": "Payment processed successfully"
+  }
+}
+```
+
+On gateway-level issues, expect `502`/`504` with `success: false` and an `error` message.
+
+---
+
+### Charge Existing Customer (Stored Card)
+
+**POST** `/api/payment/charge-existing`
+
+Request body:
+
+```json
+{
+  "customerId": "cus_123",
+  "amount": 39.99,
+  "description": "Subscription renewal",
+  "invoiceNumber": "INV-2001",
+  "cardId": "card_abc"
+}
+```
+
+Validation:
+
+- `customerId` is required.
+- `amount` must be positive.
+- Other fields are optional.
+
+On validation error (HTTP 400):
+
+```json
+{
+  "success": false,
+  "error": "customerId is required, Valid amount is required"
+}
+```
+
+Successful response (same shape as `charge`):
+
+```json
+{
+  "success": true,
+  "data": {
+    "success": true,
+    "transactionId": "1234567890",
+    "authCode": "EFGH34",
+    "invoiceNumber": "INV-2001",
+    "message": "Payment processed successfully"
+  }
+}
+```
+
+Business errors such as missing valid cards return `400`/`404` with `success: false` and an `error` description.
+
+---
+
+## Transaction History
+
+_All routes in this section are under `/api/payment`._
+
+### List Unsettled Transactions
+
+**GET** `/api/payment/transactions/unsettled`
+
+No parameters.
+
+Example success response:
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "transId": "1234567890",
+      "submitTimeUTC": "2025-12-31T23:59:59Z",
+      "status": "authorizedPendingSettlement",
+      "accountNumber": "XXXX1111",
+      "accountType": "Visa",
+      "settleAmount": 49.99,
+      "batchId": "98765"
+    }
+  ]
+}
+```
+
+Gateway failures return `502`/`504` with `success: false`.
+
+---
+
+### List Settled Transactions (Date Range)
+
+**GET** `/api/payment/transactions/settled?from=YYYY-MM-DD&to=YYYY-MM-DD`
+
+Query parameters:
+
+- `from` – optional, defaults to 7 days before today (UTC).
+- `to` – optional, defaults to today (UTC).
+
+Example:
+
+`GET /api/payment/transactions/settled?from=2025-01-01&to=2025-01-31`
+
+Response:
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "transId": "1234567890",
+      "submitTimeUTC": "2025-01-15T10:00:00Z",
+      "status": "settledSuccessfully",
+      "accountNumber": "XXXX1111",
+      "accountType": "Visa",
+      "settleAmount": 49.99,
+      "batchId": "12345"
+    }
+  ]
+}
+```
+
+---
+
+### Sync Transaction Summaries from Gateway
+
+**POST** `/api/payment/transactions/sync?daysBack=<number>`
+
+Query parameters:
+
+- `daysBack` – optional, default `7`. Determines how far back to pull settled batches into the local `transactionSummary` cache.
+
+Example:
+
+`POST /api/payment/transactions/sync?daysBack=30`
+
+Success response:
+
+```json
+{
+  "success": true,
+  "counts": {
+    "synced": 120,
+    "skipped": 3
+  }
+}
+```
+
+On failure:
+
+```json
+{
+  "success": false,
+  "error": "Failed to sync transactions"
+}
+```
+
+---
+
+### Get Transaction Details by ID
+
+**GET** `/api/payment/transactions/:id`
+
+Example:
+
+`GET /api/payment/transactions/1234567890`
+
+Success response:
+
+```json
+{
+  "success": true,
+  "data": {}
+}
+```
+
+The `data` object contains detailed transaction information mapped from Authorize.net (amount, customer, line items, status, etc.).
+
+If not found (HTTP 404):
+
+```json
+{
+  "success": false,
+  "error": "Transaction not found"
+}
+```
+
+---
+
+## Card Management
+
+_All routes in this section are under `/api/payment/cards`._
+
+### Create Card
+
+**POST** `/api/payment/cards`
+
+Request body:
+
+```json
+{
+  "customerId": "cus_123",
+  "cardNumber": "4111111111111111",
+  "cardholderName": "John Doe",
+  "expMonth": 12,
+  "expYear": 2027,
+  "cardCode": "123",
+  "billFirstName": "John",
+  "billLastName": "Doe",
+  "billAddress": "123 Main St",
+  "billCity": "New York",
+  "billState": "NY",
+  "billZip": "10001",
+  "billCountry": "US",
+  "isDefault": true
+}
+```
+
+If `customerId` does not resolve to a known customer, the API returns HTTP 404 with `"error": "Customer not found"`.
+
+Example success response (HTTP 201):
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "card_abc",
+    "cardNumber": "4111111111111111",
+    "cardholderName": "John Doe",
+    "brand": "Visa",
+    "last4": "1111",
+    "expMonth": 12,
+    "expYear": 2027,
+    "hasSuccessfulCharge": false,
+    "isActive": true,
+    "isDefault": true,
+    "createdAt": "2025-01-01T10:00:00.000Z",
+    "updatedAt": "2025-01-01T10:00:00.000Z"
+  }
+}
+```
+
+---
+
+### List Cards
+
+**GET** `/api/payment/cards?customerId=<id>&includeInactive=<bool>`
+
+Query parameters:
+
+- `customerId` – optional; filters cards for a specific customer.
+- `includeInactive` – optional (`true`/`false`), default `false`.
+
+Example:
+
+`GET /api/payment/cards?customerId=cus_123&includeInactive=true`
+
+Response:
+
+```json
+{
+  "success": true,
+  "data": [
+    {
+      "id": "card_abc",
+      "cardNumber": "4111111111111111",
+      "cardholderName": "John Doe",
+      "brand": "Visa",
+      "last4": "1111",
+      "expMonth": 12,
+      "expYear": 2027,
+      "hasSuccessfulCharge": true,
+      "isActive": true,
+      "isDefault": true,
+      "createdAt": "2025-01-01T10:00:00.000Z",
+      "updatedAt": "2025-01-02T09:00:00.000Z"
+    }
+  ]
+}
+```
+
+---
+
+### Get Card by ID
+
+**GET** `/api/payment/cards/:id`
+
+If found:
+
+```json
+{
+  "success": true,
+  "data": {
+    "id": "card_abc",
+    "cardNumber": "4111111111111111",
+    "cardholderName": "John Doe",
+    "brand": "Visa",
+    "last4": "1111",
+    "expMonth": 12,
+    "expYear": 2027,
+    "hasSuccessfulCharge": true,
+    "isActive": true,
+    "isDefault": true,
+    "createdAt": "2025-01-01T10:00:00.000Z",
+    "updatedAt": "2025-01-02T09:00:00.000Z"
+  }
+}
+```
+
+If not found (HTTP 404):
+
+```json
+{
+  "success": false,
+  "error": "Card not found"
+}
+```
+
+---
+
+### Update Card
+
+**PUT** `/api/payment/cards/:id`
+
+Body accepts partial `CardRequest` fields (validated in middleware). Example:
+
+```json
+{
+  "cardholderName": "John A. Doe",
+  "isDefault": true
+}
+```
+
+On success, returns the updated `CardResponse` wrapped in the standard envelope.
+
+---
+
+### Delete Card
+
+**DELETE** `/api/payment/cards/:id`
+
+Removes or deactivates the card (depending on persistence logic) and returns a success payload or error.
+
+---
+
+### Set Default Card
+
+**POST** `/api/payment/cards/:id/set-default`
+
+Request body:
+
+```json
+{
+  "customerId": "cus_123"
+}
+```
+
+Sets the specified card as the default for the given customer, unsetting other defaults.
+
+---
+
+## Subscription Management
+
+_All routes in this section are under `/api/payment/subscriptions`._
+
+### Create Subscription with New Card
+
+**POST** `/api/payment/subscriptions`
+
+Request body:
+
+```json
+{
+  "name": "Pro Plan",
+  "description": "Monthly subscription",
+  "amount": 29.99,
+  "currency": "USD",
+  "interval": "MONTHLY",
+  "intervalCount": 1,
+  "trialPeriodDays": 14,
+  "startDate": "2025-02-01T00:00:00Z",
+  "endDate": "2025-12-31T00:00:00Z",
+  "customer": {
+    "firstName": "John",
+    "lastName": "Doe",
+    "address": "123 Main St",
+    "city": "New York",
+    "state": "NY",
+    "zip": "10001",
+    "country": "US"
+  },
+  "creditCard": {
+    "cardNumber": "4111111111111111",
+    "expirationDate": "2027-12",
+    "cardCode": "123"
+  }
+}
+```
+
+On success (HTTP 201):
+
+```json
+{
+  "success": true,
+  "data": {
+    "success": true,
+    "subscriptionId": "sub_123",
+    "gatewaySubscriptionId": "999999",
+    "message": "Subscription created successfully"
+  }
+}
+```
+
+If the gateway returns errors, you receive `success: false` with an `errors` array and `message` in the `data` payload, and HTTP 400.
+
+---
+
+### Create Subscription from Existing Customer/Card
+
+**POST** `/api/payment/subscriptions/from-existing`
+
+Request body:
+
+```json
+{
+  "name": "Pro Plan",
+  "description": "Monthly subscription",
+  "amount": 29.99,
+  "currency": "USD",
+  "interval": "MONTHLY",
+  "intervalCount": 1,
+  "trialPeriodDays": 14,
+  "startDate": "2025-02-01T00:00:00Z",
+  "endDate": "2025-12-31T00:00:00Z",
+  "customerId": "cus_123",
+  "cardId": "card_abc"
+}
+```
+
+If `cardId` is omitted, the service will select an appropriate default active card with a successful charge for the customer, or fallback to the earliest qualifying card. If no suitable card is found, the API returns HTTP 400 with:
+
+```json
+{
+  "success": false,
+  "error": "No active card with successful charge found for customer"
+}
+```
+
+Successful responses mirror the `create` subscription endpoint.
+
+---
+
+### List Subscriptions
+
+**GET** `/api/payment/subscriptions?customerId=<id>&status=<status>`
+
+Query parameters:
+
+- `customerId` – optional filter by customer.
+- `status` – optional filter by subscription status (e.g. `ACTIVE`, `CANCELLED`), as defined in the `SubscriptionStatus` enum.
+
+Response:
+
+```json
+{
+  "success": true,
+  "data": [{}]
+}
+```
+
+Each entry in `data` represents subscription details mapped from the local database and gateway.
+
+---
+
+### Get Subscription by ID
+
+**GET** `/api/payment/subscriptions/:id`
+
+If found:
+
+```json
+{
+  "success": true,
+  "data": {}
+}
+```
+
+If not found, returns HTTP 404 with an error payload.
+
+---
+
+### Update Subscription
+
+**PUT** `/api/payment/subscriptions/:id`
+
+Body may include any subset of updatable fields, for example:
+
+```json
+{
+  "name": "Pro Plan - Updated",
+  "description": "Updated description",
+  "amount": 34.99,
+  "nextBillingDate": "2025-03-01T00:00:00Z",
+  "endDate": "2025-12-31T00:00:00Z"
+}
+```
+
+Validation:
+
+- `amount` (if provided) must be > 0.
+- `nextBillingDate` and `endDate` must be valid ISO date strings.
+- `nextBillingDate` must be in the future.
+
+On success, returns updated subscription details.
+
+---
+
+### Cancel Subscription
+
+**POST** `/api/payment/subscriptions/:id/cancel`
+
+Body should conform to `SubscriptionCancelRequest` (see `src/types/subscription.ts` for details). At minimum, pass an object, e.g. `{}` or including any optional cancellation metadata your UI captures.
+
+On success, the subscription status is updated to a terminal state (e.g., cancelled), and the updated subscription is returned in `data`.
+
+---
+
+## Database Listing Endpoints
+
+These endpoints support internal/admin tooling (e.g., the React frontend in this repo). They are not recommended for public exposure without authentication.
+
+All endpoints support basic pagination with query params:
+
+- `page` – 1-based page index (default `1`).
+- `pageSize` – items per page (default `20`, maximum `100`).
+
+Responses use the pattern:
+
+```json
+{
+  "success": true,
+  "data": [
+    /* entities */
+  ],
+  "total": 123
+}
+```
+
+### List Customers
+
+**GET** `/api/payment/db/customers?page=1&pageSize=20`
+
+Returns a page of `customer` entities from the database.
+
+---
+
+### List Cards
+
+**GET** `/api/payment/db/cards?page=1&pageSize=20`
+
+Returns a page of `card` entities from the database.
+
+---
+
+### List Payment Attempts
+
+**GET** `/api/payment/db/attempts?page=1&pageSize=20`
+
+Returns a page of `paymentAttempt` entities from the database.
+
+---
+
+### List Transaction Summaries
+
+**GET** `/api/payment/db/summaries?page=1&pageSize=20`
+
+Returns a page of `transactionSummary` entities ordered by `submitTimeUTC` (most recent first).
+
+---
+
+## Environment & Gateway Integration
+
+- The service integrates with **Authorize.net** through the official `authorizenet` Node SDK.
+- Environment variables:
+  - `API_LOGIN_ID` – Authorize.net API login ID.
+  - `TRANSACTION_KEY` – Authorize.net transaction key.
+  - `ENVIRONMENT` – if set to `production` (case-insensitive), uses the production gateway; otherwise uses the sandbox endpoint.
+  - `PORT` – HTTP port (defaults to `3000`).
+
+The gateway calls are wrapped with a timeout (default 30 seconds). On timeout, the API responds with HTTP `504` and `{"success": false, "error": "Gateway timeout"}`.
+
+This document should give you a complete overview to integrate clients (e.g., the frontend in this repo or external systems) with the payments backend.
